@@ -21,7 +21,9 @@ export default async function Oficina() {
 
   const coordinadores: CoordinadorEscena[] = COORDINADORES.map((c) => {
     const area = notasDe(c, notas);
-    const carpetas = [...new Set(area.map((n) => n.carpeta))].sort();
+    // Carpeta real de cada nota (no solo la de primer nivel: desde la
+    // reorganización casi todo vive en "01 - Activo" o "99 - Archivo/…").
+    const carpetas = [...new Set(area.map((n) => (n.ruta.includes("/") ? n.ruta.slice(0, n.ruta.lastIndexOf("/")) : n.carpeta)))].sort();
     const destacadas = [...area]
       .sort((a, b) => b.tareas.length - a.tareas.length || (b.modificado ?? "").localeCompare(a.modificado ?? ""))
       .slice(0, 4)
@@ -31,7 +33,7 @@ export default async function Oficina() {
       stats: {
         notas: area.length,
         tareas: area.reduce((s, n) => s + n.tareas.length, 0),
-        carpetas: carpetas.map((x) => x.replace(/^\d+\s*-\s*/, "")),
+        carpetas: carpetas.map((x) => x.split("/").map((p) => p.replace(/^\d+\s*-\s*/, "")).join(" › ")),
         destacadas,
         sala: carpetas[0] ? hrefSala(carpetas[0]) : null,
       },

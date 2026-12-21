@@ -7,6 +7,7 @@ const ENLACES = [
   { href: "/", texto: "Mapa" },
   { href: "/oficina", texto: "Oficina" },
   { href: "/hoy", texto: "Foco del día" },
+  { href: "/semana", texto: "Semana" },
   { href: "/seguimiento", texto: "Seguimiento" },
   { href: "/pantalla", texto: "Pantalla" },
 ];

@@ -8,6 +8,7 @@ const ENLACES = [
   { href: "/oficina", texto: "Oficina" },
   { href: "/hoy", texto: "Foco del día" },
   { href: "/seguimiento", texto: "Seguimiento" },
+  { href: "/pantalla", texto: "Pantalla" },
 ];
 
 // Todo bajo (portal) exige sesión. El proxy ya filtra; esta es la segunda barrera.

@@ -16,6 +16,11 @@ export const dynamic = "force-dynamic";
 // ---------------------------------------------------------------------------
 
 const ARCHIVADA = /^(99 - Archivo|Plantillas)\//;
+// Resúmenes que Claude Duet escribe cada noche, uno por proyecto. Cuando un
+// coordinador tiene alguno, la tarjeta muestra solo eso: las notas del baúl
+// quedan como archivo y sus tareas viejas no tapan lo actual.
+const DUET = "00 - Duet/";
+const esDuet = (n: FilaOficina) => n.ruta.startsWith(DUET);
 const CERRADOS = ["completado", "terminado", "archivado", "cancelado"];
 const txt = (v: unknown) => (typeof v === "string" ? v : null);
 const fechaCL = (iso: string) => iso.slice(0, 10).split("-").reverse().slice(0, 2).join("-");
@@ -33,8 +38,11 @@ export default async function Pantalla() {
   const filas = await cargarVault();
   const hoy = fechaHoy();
   const vivas = filas.filter((n) => !ARCHIVADA.test(n.ruta));
-  const ultimaCarga = filas.reduce<string | null>((m, n) => (!m || n.sincronizado_en > m ? n.sincronizado_en : m), null);
-  const conEstructuraNueva = filas.some((n) => n.ruta.startsWith("01 - Activo/"));
+  const duet = filas.filter(esDuet);
+  const conDuet = duet.length > 0;
+  const deCarga = conDuet ? duet : filas;
+  const ultimaCarga = deCarga.reduce<string | null>((m, n) => (!m || n.sincronizado_en > m ? n.sincronizado_en : m), null);
+  const conEstructuraNueva = conDuet || filas.some((n) => n.ruta.startsWith("01 - Activo/"));
 
   // Avisos: pagos y metas con fecha pasada, y tareas con fecha de hoy o antes.
   const avisos: string[] = [];
@@ -44,14 +52,15 @@ export default async function Pantalla() {
     const meta = txt(n.meta.fecha_objetivo);
     if (meta && meta < hoy && !CERRADOS.includes(txt(n.meta.estado) ?? "")) avisos.push(`Meta vencida: ${n.titulo}`);
   }
-  for (const p of pasos(vivas)) if (p.fecha && p.fecha <= hoy) avisos.push(`${p.fecha < hoy ? "Atrasada" : "Hoy"}: ${p.texto}`);
+  for (const p of pasos(conDuet ? duet : vivas)) if (p.fecha && p.fecha <= hoy) avisos.push(`${p.fecha < hoy ? "Atrasada" : "Hoy"}: ${p.texto}`);
 
   const areas = COORDINADORES.map((c) => {
     const suyas = filas.filter((n) => esDelArea(c, n));
-    const activas = suyas.filter((n) => !ARCHIVADA.test(n.ruta));
+    const deDuet = suyas.filter(esDuet);
+    const activas = deDuet.length ? deDuet : suyas.filter((n) => !ARCHIVADA.test(n.ruta));
     const proximos = pasos(activas).slice(0, 3);
     const ultimo = activas.reduce<string | null>((m, n) => (n.modificado && (!m || n.modificado > m) ? n.modificado : m), null);
-    return { c, activas, archivadas: suyas.length - activas.length, tareas: activas.reduce((s, n) => s + n.tareas.length, 0), proximos, ultimo };
+    return { c, activas, soloBaul: conDuet && !deDuet.length, archivadas: suyas.length - activas.length, tareas: activas.reduce((s, n) => s + n.tareas.length, 0), proximos, ultimo };
   });
 
   return (
@@ -65,7 +74,7 @@ export default async function Pantalla() {
           </h1>
         </div>
         <p className={`text-right text-base ${!ultimaCarga || !conEstructuraNueva ? "text-amber-300" : "text-slate-400"}`}>
-          {ultimaCarga ? `Notas cargadas ${haceCuanto(ultimaCarga)}` : "Aún no hay notas cargadas"}
+          {ultimaCarga ? `${conDuet ? "Actualizado desde Duet" : "Notas cargadas"} ${haceCuanto(ultimaCarga)}` : "Aún no hay notas cargadas"}
           {ultimaCarga && !conEstructuraNueva && <span className="block">Falta cargar el baúl con su estructura nueva</span>}
         </p>
       </header>
@@ -82,7 +91,7 @@ export default async function Pantalla() {
       )}
 
       <section className="grid min-h-0 flex-1 grid-cols-2 gap-4 lg:grid-cols-4">
-        {areas.map(({ c, activas, archivadas, tareas, proximos, ultimo }) => (
+        {areas.map(({ c, activas, soloBaul, archivadas, tareas, proximos, ultimo }) => (
           <article key={c.id} className="flex min-h-0 flex-col gap-3 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.04] p-5" style={{ borderTopColor: c.color, borderTopWidth: 4 }}>
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="truncate text-2xl font-semibold text-white">{c.nombre}</h2>
@@ -90,7 +99,8 @@ export default async function Pantalla() {
             </div>
             <p className="text-sm text-slate-400">
               {activas.length ? activas.map((n) => n.titulo).join(" · ") : "Sin notas activas"}
-              {archivadas > 0 && <span className="text-slate-600"> · {archivadas} archivadas</span>}
+              {!conDuet && archivadas > 0 && <span className="text-slate-600"> · {archivadas} archivadas</span>}
+              {soloBaul && <span className="text-slate-600"> · solo baúl, sin resumen de Duet</span>}
             </p>
             <ul className="min-h-0 flex-1 space-y-2 overflow-hidden text-base text-slate-200">
               {proximos.length ? (

@@ -57,7 +57,9 @@ export default async function Pantalla() {
   const areas = COORDINADORES.map((c) => {
     const suyas = filas.filter((n) => esDelArea(c, n));
     const deDuet = suyas.filter(esDuet);
-    const activas = deDuet.length ? deDuet : suyas.filter((n) => !ARCHIVADA.test(n.ruta));
+    // Los resúmenes de Duet van del proyecto con movimiento más reciente al más antiguo.
+    const recientes = [...deDuet].sort((x, y) => (y.modificado ?? "").localeCompare(x.modificado ?? ""));
+    const activas = deDuet.length ? recientes : suyas.filter((n) => !ARCHIVADA.test(n.ruta));
     const proximos = pasos(activas).slice(0, 3);
     const ultimo = activas.reduce<string | null>((m, n) => (n.modificado && (!m || n.modificado > m) ? n.modificado : m), null);
     return { c, activas, soloBaul: conDuet && !deDuet.length, archivadas: suyas.length - activas.length, tareas: activas.reduce((s, n) => s + n.tareas.length, 0), proximos, ultimo };

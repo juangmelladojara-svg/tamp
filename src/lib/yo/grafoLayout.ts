@@ -62,9 +62,9 @@ export function pasoFuerzas(
       }
       // Entre grupos distintos empuja un poco más, para que los colores no se mezclen.
       const d = Math.sqrt(d2);
-      let f = ((A.grupo === B.grupo ? 1800 : 2600) * alpha) / d2;
+      let f = ((A.grupo === B.grupo ? 3200 : 4600) * alpha) / d2;
       // Choque: dos puntos nunca quedan encima, con aire para el nombre.
-      const minimo = A.r + B.r + 22;
+      const minimo = A.r + B.r + 46;
       if (d < minimo) f += (minimo - d) * 0.5;
       dx = (dx / d) * f;
       dy = (dy / d) * f;
@@ -81,7 +81,7 @@ export function pasoFuerzas(
     const dx = B.x - A.x;
     const dy = B.y - A.y;
     const d = Math.hypot(dx, dy) || 1;
-    const f = (d - 70) * 0.03 * alpha;
+    const f = (d - 100) * 0.025 * alpha;
     A.vx += (dx / d) * f;
     A.vy += (dy / d) * f;
     B.vx -= (dx / d) * f;
@@ -91,8 +91,8 @@ export function pasoFuerzas(
     const n = nodos[i];
     const an = anclas.get(n.grupo);
     if (an) {
-      n.vx += (an.x - n.x) * 0.025 * alpha;
-      n.vy += (an.y - n.y) * 0.025 * alpha;
+      n.vx += (an.x - n.x) * 0.018 * alpha;
+      n.vy += (an.y - n.y) * 0.018 * alpha;
     }
     n.vx -= n.x * 0.004 * alpha;
     n.vy -= n.y * 0.004 * alpha;
@@ -109,13 +109,14 @@ export function pasoFuerzas(
 
 /**
  * Acomoda las notas visibles desde cero y devuelve las anclas de cada grupo.
- * Todo con azar fijo: el mismo conjunto de notas da siempre el mismo mapa.
+ * Todo con azar fijo: el mismo conjunto de notas y la misma forma de pantalla dan el mismo mapa.
  */
 export function acomodar(
   nodos: PuntoGrafo[],
   rutas: string[],
   visible: (i: number) => boolean,
   aristas: [number, number][],
+  aspecto = 1,
   vueltas = 420,
 ): Map<string, Ancla> {
   const cuenta = new Map<string, number>();
@@ -123,11 +124,13 @@ export function acomodar(
   // Grupos grandes primero, repartidos en círculo; con uno solo, al centro.
   const grupos = [...cuenta.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g]) => g);
   const total = [...cuenta.values()].reduce((s, n) => s + n, 0);
-  const radio = grupos.length <= 1 ? 0 : Math.min(320, 70 + grupos.length * 16 + Math.sqrt(total) * 6);
+  const radio = grupos.length <= 1 ? 0 : Math.min(480, 110 + grupos.length * 22 + Math.sqrt(total) * 10);
   const anclas = new Map<string, Ancla>();
   grupos.forEach((g, k) => {
     const ang = (k / grupos.length) * Math.PI * 2 - Math.PI / 2;
-    anclas.set(g, { x: Math.cos(ang) * radio, y: Math.sin(ang) * radio });
+    // Las anclas siguen la forma de la pantalla: más anchas en un monitor o una tele.
+    const estira = Math.sqrt(Math.min(2, Math.max(0.6, aspecto)));
+    anclas.set(g, { x: Math.cos(ang) * radio * estira, y: (Math.sin(ang) * radio) / estira });
   });
 
   for (let i = 0; i < nodos.length; i++) {
@@ -173,7 +176,7 @@ export function encuadre(
   const alto = area.abajo - area.arriba;
   if (!isFinite(x0)) return { x: area.izq + ancho / 2, y: area.arriba + alto / 2, k: 1 };
   // Margen lateral para que los nombres largos no se corten.
-  const k = Math.max(0.3, Math.min(1.15, (ancho - 140) / Math.max(1, x1 - x0), (alto - 40) / Math.max(1, y1 - y0)));
+  const k = Math.max(0.3, Math.min(1, (ancho - 140) / Math.max(1, x1 - x0), (alto - 40) / Math.max(1, y1 - y0)));
   return {
     x: area.izq + ancho / 2 - ((x0 + x1) / 2) * k,
     y: area.arriba + alto / 2 - ((y0 + y1) / 2) * k,
@@ -183,5 +186,5 @@ export function encuadre(
 
 /** Tamaño del punto: crece con las conexiones, con tope para que los centros no tapen todo. */
 export function radioNodo(carpeta: string, conexiones: number): number {
-  return (esPrincipal(carpeta) ? 6 : 4) + Math.min(9, Math.sqrt(conexiones) * 2.2);
+  return (esPrincipal(carpeta) ? 4.5 : 3) + Math.min(6, Math.sqrt(conexiones) * 1.5);
 }

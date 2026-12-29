@@ -160,13 +160,17 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
     const visible = (n: Nodo) => !ocultasRef.current.has(n.carpeta);
     const visibleI = (i: number) => visible(nodos[i]);
     // Área libre: a la izquierda queda el filtro en pantallas anchas; arriba, el menú.
-    const encuadreActual = () =>
-      encuadre(nodos, visibleI, { izq: ancho >= 900 ? 290 : 0, der: ancho, arriba: 80, abajo: alto - 48 });
+    const area = () => ({ izq: ancho >= 900 ? 290 : 0, der: ancho, arriba: 80, abajo: alto - 48 });
+    const encuadreActual = () => encuadre(nodos, visibleI, area());
+    const aspecto = () => {
+      const a = area();
+      return a.der - a.izq > 0 && a.abajo - a.arriba > 0 ? (a.der - a.izq) / (a.abajo - a.arriba) : 1;
+    };
 
     const reacomodar = (animar: boolean) => {
       const antes = nodos.map((n) => ({ x: n.x, y: n.y }));
       const estabaVisible = nodos.map((n) => n.x !== 0 || n.y !== 0);
-      anclas = acomodar(nodos, rutas, visibleI, aristas);
+      anclas = acomodar(nodos, rutas, visibleI, aristas, aspecto());
       alpha = 0;
       const camHasta = encuadreActual();
       if (!animar || reducido) {
@@ -272,17 +276,24 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
         const r = n.r * cam.k * (n.i === foco ? 1.25 : 1);
         // El archivo va algo más tenue que lo vivo, para que se lea qué es actual.
         ctx.globalAlpha = enFoco ? (n.principal || foco !== null ? 1 : 0.7) : 0.18;
-        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
-        halo.addColorStop(0, n.color + "55");
+        // Punto suave: brillo tenue alrededor, relleno translúcido y un borde fino.
+        const halo = ctx.createRadialGradient(p.x, p.y, r * 0.6, p.x, p.y, r * 2.6);
+        halo.addColorStop(0, n.color + "30");
         halo.addColorStop(1, n.color + "00");
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 2.6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = n.color;
+        const cuerpo = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, 0, p.x, p.y, r);
+        cuerpo.addColorStop(0, n.color + "e6");
+        cuerpo.addColorStop(1, n.color + "66");
+        ctx.fillStyle = cuerpo;
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = n.color + "cc";
+        ctx.lineWidth = 1;
+        ctx.stroke();
         if (n.i === selRef.current) {
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 2;
@@ -398,8 +409,8 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       }
     };
 
-    reacomodar(false);
     ajustar();
+    reacomodar(false);
     reacomodarRef.current = () => reacomodar(true);
     canvas.style.cursor = "grab";
     raf = requestAnimationFrame(dibujar);

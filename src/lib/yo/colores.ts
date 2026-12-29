@@ -19,6 +19,11 @@ const COLOR_NUM: Record<string, string> = {
 };
 
 export function colorCarpeta(c: string): string {
+  // Lo vivo con colores propios, para que no se confunda con el archivo.
+  if (c.includes("Duet")) return "#38e0b0";
+  if (c.includes("Activo")) return "#ff7a1a";
+  if (c.includes("Inicio")) return "#ffffff";
+  if (c.startsWith("Diario")) return "#f9e2af";
   const m = /^(\d\d) /.exec(c);
   if (m && COLOR_NUM[m[1]]) return COLOR_NUM[m[1]];
   if (c.includes("Plantillas")) return "#c6e07f";

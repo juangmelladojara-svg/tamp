@@ -5,6 +5,8 @@ import { ChevronDown, Minus, Plus } from "lucide-react";
 import Link from "next/link";
 import { colorCarpeta } from "@/lib/yo/colores";
 import { hrefNota } from "@/lib/yo/vault";
+import { calcularNebulosas, dibujarEstrella, dibujarNebulosas } from "@/lib/yo/grafoDibujo";
+import { acomodar, azar, encuadre, esPrincipal, grupoDe, pasoFuerzas, radioNodo, type Ancla } from "@/lib/yo/grafoLayout";
 
 export type NotaVault = { ruta: string; titulo: string; carpeta: string; enlaces: string[] };
 
@@ -13,6 +15,8 @@ type Nodo = {
   ruta: string;
   titulo: string;
   carpeta: string;
+  grupo: string;
+  principal: boolean;
   color: string;
   x: number;
   y: number;
@@ -27,17 +31,26 @@ type Estrella = { x: number; y: number; r: number; a: number; v: number };
 
 /**
  * Grafo del vault de Obsidian: una nota = un nodo, un [[enlace]] = una arista.
- * Simulación de fuerzas propia (sin librerías), zoom con la rueda, arrastre del
- * fondo y de los nodos, y filtro por carpeta.
+ * El acomodo se calcula entero antes de dibujar (azar fijo), así el mapa abre
+ * quieto, encuadrado y siempre igual. Zoom con la rueda, arrastre del fondo y de
+ * los nodos, y filtro por carpeta. El archivo y las plantillas parten ocultos.
  */
+const OCULTAS_AL_ABRIR = ["99 - Archivo", "Plantillas"];
+
 export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
   const lienzo = useRef<HTMLCanvasElement>(null);
   const ocultasRef = useRef<Set<string>>(new Set());
   const selRef = useRef<number | null>(null);
   const zoomRef = useRef<(f: number) => void>(() => {});
   const nodosRef = useRef<Nodo[]>([]);
+  const reacomodarRef = useRef<() => void>(() => {});
 
-  const [ocultas, setOcultas] = useState<Set<string>>(new Set());
+  const [ocultas, setOcultas] = useState<Set<string>>(() => {
+    const hay = new Set(notas.map((n) => n.carpeta));
+    const ocultar = OCULTAS_AL_ABRIR.filter((c) => hay.has(c));
+    // Si no queda nada a la vista, no ocultar nada.
+    return new Set(notas.some((n) => !ocultar.includes(n.carpeta)) ? ocultar : []);
+  });
   const [sel, setSel] = useState<number | null>(null);
   const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
   const [panel, setPanel] = useState(true);
@@ -50,8 +63,17 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
 
   const totalEnlaces = useMemo(() => notas.reduce((s, n) => s + n.enlaces.length, 0), [notas]);
 
+  const visibles = useMemo(() => notas.filter((n) => !ocultas.has(n.carpeta)).length, [notas, ocultas]);
+
+  // Al cambiar el filtro se reacomoda lo visible (la primera vez lo hace el montaje).
+  const primeraVez = useRef(true);
   useEffect(() => {
     ocultasRef.current = ocultas;
+    if (primeraVez.current) {
+      primeraVez.current = false;
+      return;
+    }
+    reacomodarRef.current();
   }, [ocultas]);
   useEffect(() => {
     selRef.current = sel;
@@ -80,22 +102,21 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
     const aristas: [number, number][] = [];
     for (const [i, s] of vecinos.entries()) for (const j of s) if (i < j) aristas.push([i, j]);
 
-    // Posición inicial: cada carpeta en su sector, para que el grafo arranque ordenado.
-    const nombres = [...new Set(notas.map((n) => n.carpeta))];
     const nodos: Nodo[] = notas.map((n, i) => {
-      const ang = (nombres.indexOf(n.carpeta) / nombres.length) * Math.PI * 2;
-      const rad = 110 + Math.random() * 40;
+      const grupo = grupoDe(n.ruta, n.carpeta);
       return {
         i,
         ruta: n.ruta,
         titulo: n.titulo,
         carpeta: n.carpeta,
-        color: colorCarpeta(n.carpeta),
-        x: Math.cos(ang) * rad + (Math.random() - 0.5) * 40,
-        y: Math.sin(ang) * rad + (Math.random() - 0.5) * 40,
+        grupo,
+        principal: esPrincipal(n.carpeta),
+        color: colorCarpeta(grupo),
+        x: 0,
+        y: 0,
         vx: 0,
         vy: 0,
-        r: 4 + Math.sqrt(vecinos[i].size) * 2.6,
+        r: radioNodo(n.carpeta, vecinos[i].size),
         vecinos: [...vecinos[i]],
         fijo: false,
       };
@@ -107,8 +128,13 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
     let alto = 0;
     const cam = { x: 0, y: 0, k: 1 };
     let estrellas: Estrella[] = [];
-    let alpha = 1;
+    let alpha = 0;
     let raf = 0;
+    let anclas = new Map<string, Ancla>();
+    const rnd = azar("arrastre");
+    const rutas = notas.map((n) => n.ruta);
+    // Paso de una vista a otra al usar el filtro (unos 450 ms).
+    let transicion: { t0: number; dur: number; desde: { x: number; y: number }[]; hasta: { x: number; y: number }[]; camDesde: typeof cam; camHasta: typeof cam } | null = null;
     let hoverI: number | null = null;
     let arrastrando: Nodo | null = null;
     let paneando = false;
@@ -122,9 +148,8 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       canvas.width = ancho * dpr;
       canvas.height = alto * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      cam.x = ancho / 2;
-      cam.y = alto / 2;
-      estrellas = Array.from({ length: Math.round((ancho * alto) / 5000) }, () => ({
+      Object.assign(cam, encuadreActual());
+      estrellas = Array.from({ length: Math.round((ancho * alto) / 3200) }, () => ({
         x: Math.random() * ancho,
         y: Math.random() * alto,
         r: Math.random() * 1.2 + 0.2,
@@ -134,6 +159,31 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
     };
 
     const visible = (n: Nodo) => !ocultasRef.current.has(n.carpeta);
+    const visibleI = (i: number) => visible(nodos[i]);
+    // Área libre: a la izquierda queda el filtro en pantallas anchas; arriba, el menú.
+    const area = () => ({ izq: ancho >= 900 ? 290 : 0, der: ancho, arriba: 80, abajo: alto - 48 });
+    const encuadreActual = () => encuadre(nodos, visibleI, area());
+    const aspecto = () => {
+      const a = area();
+      return a.der - a.izq > 0 && a.abajo - a.arriba > 0 ? (a.der - a.izq) / (a.abajo - a.arriba) : 1;
+    };
+
+    const reacomodar = (animar: boolean) => {
+      const antes = nodos.map((n) => ({ x: n.x, y: n.y }));
+      const estabaVisible = nodos.map((n) => n.x !== 0 || n.y !== 0);
+      anclas = acomodar(nodos, rutas, visibleI, aristas, aspecto());
+      alpha = 0;
+      const camHasta = encuadreActual();
+      if (!animar || reducido) {
+        Object.assign(cam, camHasta);
+        transicion = null;
+        return;
+      }
+      const hasta = nodos.map((n) => ({ x: n.x, y: n.y }));
+      // Lo que recién aparece no vuela desde el centro: aparece en su lugar.
+      const desde = antes.map((p, i) => (estabaVisible[i] ? p : hasta[i]));
+      transicion = { t0: performance.now(), dur: 450, desde, hasta, camDesde: { ...cam }, camHasta };
+    };
     const aPantalla = (n: { x: number; y: number }) => ({ x: n.x * cam.k + cam.x, y: n.y * cam.k + cam.y });
     const aMundo = (px: number, py: number) => ({ x: (px - cam.x) / cam.k, y: (py - cam.y) / cam.k });
 
@@ -152,63 +202,28 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       return mejor;
     };
 
-    // ---- Simulación de fuerzas --------------------------------------------
-    const paso = () => {
-      const vis = nodos.filter(visible);
-      for (let a = 0; a < vis.length; a++) {
-        const A = vis[a];
-        for (let b = a + 1; b < vis.length; b++) {
-          const B = vis[b];
-          let dx = A.x - B.x;
-          let dy = A.y - B.y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 < 1) {
-            dx = Math.random() - 0.5;
-            dy = Math.random() - 0.5;
-            d2 = 1;
-          }
-          const f = (2000 * alpha) / d2;
-          const d = Math.sqrt(d2);
-          dx = (dx / d) * f;
-          dy = (dy / d) * f;
-          A.vx += dx;
-          A.vy += dy;
-          B.vx -= dx;
-          B.vy -= dy;
-        }
-      }
-      for (const [i, j] of aristas) {
-        const A = nodos[i];
-        const B = nodos[j];
-        if (!visible(A) || !visible(B)) continue;
-        const dx = B.x - A.x;
-        const dy = B.y - A.y;
-        const d = Math.hypot(dx, dy) || 1;
-        const f = (d - 60) * 0.035 * alpha;
-        A.vx += (dx / d) * f;
-        A.vy += (dy / d) * f;
-        B.vx -= (dx / d) * f;
-        B.vy -= (dy / d) * f;
-      }
-      for (const n of vis) {
-        n.vx -= n.x * 0.008 * alpha;
-        n.vy -= n.y * 0.008 * alpha;
-        if (n.fijo) {
-          n.vx = n.vy = 0;
-          continue;
-        }
-        n.vx *= 0.82;
-        n.vy *= 0.82;
-        n.x += n.vx;
-        n.y += n.vy;
-      }
-    };
+    // ---- Simulación de fuerzas (solo al arrastrar un nodo) ------------------
+    const paso = () => pasoFuerzas(nodos, visibleI, aristas, anclas, alpha, rnd);
 
     // ---- Dibujo ------------------------------------------------------------
     const dibujar = () => {
-      if (alpha > 0.012) {
+      if (transicion) {
+        const t = Math.min(1, (performance.now() - transicion.t0) / transicion.dur);
+        const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+        for (const n of nodos) {
+          const a = transicion.desde[n.i];
+          const b = transicion.hasta[n.i];
+          n.x = a.x + (b.x - a.x) * e;
+          n.y = a.y + (b.y - a.y) * e;
+        }
+        const { camDesde: c0, camHasta: c1 } = transicion;
+        cam.x = c0.x + (c1.x - c0.x) * e;
+        cam.y = c0.y + (c1.y - c0.y) * e;
+        cam.k = c0.k + (c1.k - c0.k) * e;
+        if (t >= 1) transicion = null;
+      } else if (alpha > 0.012) {
         paso();
-        alpha *= reducido ? 0.9 : 0.985;
+        alpha *= reducido ? 0.9 : 0.94;
       }
       ctx.clearRect(0, 0, ancho, alto);
 
@@ -226,7 +241,7 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       }
       for (const e of estrellas) {
         e.a += e.v;
-        ctx.fillStyle = `rgba(226,232,255,${0.4 + 0.4 * Math.sin(e.a)})`;
+        ctx.fillStyle = `rgba(226,232,255,${0.25 + 0.25 * Math.sin(e.a)})`;
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
         ctx.fill();
@@ -235,7 +250,13 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       const foco = hoverI ?? selRef.current;
       const vecFoco = foco !== null ? new Set([foco, ...nodos[foco].vecinos]) : null;
 
-      // Aristas
+      // Nebulosas: una nube de color detrás de cada grupo visible.
+      const enPantalla = nodos.filter(visible).map((n) => ({ ...aPantalla(n), grupo: n.grupo, color: n.color, principal: n.principal }));
+      ctx.globalAlpha = foco !== null ? 0.6 : 1;
+      dibujarNebulosas(ctx, calcularNebulosas(enPantalla, (g) => azar(g)()));
+      ctx.globalAlpha = 1;
+
+      // Aristas: hilos tenues, como constelaciones.
       for (const [i, j] of aristas) {
         const A = nodos[i];
         const B = nodos[j];
@@ -243,8 +264,8 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
         const a = aPantalla(A);
         const b = aPantalla(B);
         const resalta = foco !== null && (i === foco || j === foco);
-        ctx.strokeStyle = resalta ? "rgba(224,231,255,0.8)" : vecFoco ? "rgba(148,163,255,0.07)" : "rgba(148,163,255,0.2)";
-        ctx.lineWidth = resalta ? 1.4 : 1;
+        ctx.strokeStyle = resalta ? "rgba(224,231,255,0.7)" : vecFoco ? "rgba(170,180,255,0.04)" : "rgba(170,180,255,0.1)";
+        ctx.lineWidth = resalta ? 1.2 : 0.8;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -253,36 +274,49 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
 
       // Nodos
       ctx.textAlign = "center";
+      const cuantos = nodos.reduce((s, n) => s + (visible(n) ? 1 : 0), 0);
+      const nombres: { n: Nodo; x: number; y: number; prio: number }[] = [];
       for (const n of nodos) {
         if (!visible(n)) continue;
         const p = aPantalla(n);
         const enFoco = !vecFoco || vecFoco.has(n.i);
         const r = n.r * cam.k * (n.i === foco ? 1.25 : 1);
-        ctx.globalAlpha = enFoco ? 1 : 0.18;
-        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
-        halo.addColorStop(0, n.color + "55");
-        halo.addColorStop(1, n.color + "00");
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = n.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fill();
+        // El archivo va algo más tenue que lo vivo, para que se lea qué es actual.
+        ctx.globalAlpha = enFoco ? (n.principal || foco !== null ? 1 : 0.7) : 0.18;
+        // Estrella: núcleo claro, brillo del color de su grupo y destello en lo más vivo.
+        dibujarEstrella(ctx, p.x, p.y, r, n.color, 1, n.principal && (n.vecinos.length >= 3 || n.carpeta.includes("Duet")));
         if (n.i === selRef.current) {
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        const mostrar = n.i === foco || (vecFoco?.has(n.i) && foco !== null) || n.vecinos.length >= 10 || cam.k > 1.3;
+        const enVecindad = foco !== null && vecFoco?.has(n.i);
+        const mostrar = n.i === foco || enVecindad || n.principal || n.vecinos.length >= 10 || cam.k > 1.3;
         if (mostrar && enFoco) {
-          ctx.font = `${n.i === foco ? 600 : 500} ${Math.max(10, 11 * Math.min(cam.k, 1.4))}px system-ui, sans-serif`;
-          ctx.fillStyle = n.i === foco ? "#ffffff" : "rgba(226,232,255,0.85)";
-          ctx.fillText(n.titulo, p.x, p.y + r + 14);
+          // Prioridad: el foco y sus vecinos, luego lo vivo, luego lo más conectado.
+          const prio = n.i === foco ? 0 : enVecindad ? 1 : n.principal ? 2 : 3;
+          nombres.push({ n, x: p.x, y: p.y + r + 14, prio: prio * 1000 - n.vecinos.length });
         }
         ctx.globalAlpha = 1;
+      }
+
+      // Nombres sin encimarse: si no cabe, se salta (al pasar el mouse sale igual).
+      nombres.sort((a, b) => a.prio - b.prio);
+      const puestos: [number, number, number, number][] = [];
+      const tam = Math.max(10, 11 * Math.min(cam.k, 1.4));
+      for (const { n, x, y } of nombres) {
+        const texto = n.titulo.length > 30 ? n.titulo.slice(0, 29) + "…" : n.titulo;
+        ctx.font = `${n.i === foco ? 600 : 500} ${tam}px system-ui, sans-serif`;
+        const w = ctx.measureText(texto).width / 2 + 3;
+        const caja: [number, number, number, number] = [x - w, y - tam, x + w, y + 4];
+        const choca = puestos.some((b) => !(caja[2] < b[0] || caja[0] > b[2] || caja[3] < b[1] || caja[1] > b[3]));
+        if (choca && n.i !== foco && cuantos > 1) continue;
+        puestos.push(caja);
+        ctx.fillStyle = n.i === foco ? "#ffffff" : "rgba(226,232,255,0.85)";
+        ctx.fillText(texto, x, y);
       }
 
       raf = requestAnimationFrame(dibujar);
@@ -369,6 +403,8 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
     };
 
     ajustar();
+    reacomodar(false);
+    reacomodarRef.current = () => reacomodar(true);
     canvas.style.cursor = "grab";
     raf = requestAnimationFrame(dibujar);
     window.addEventListener("resize", ajustar);
@@ -453,7 +489,7 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       </div>
 
       <p className="pointer-events-none fixed bottom-6 left-4 z-20 text-xs text-slate-500">
-        {notas.length} notas · {totalEnlaces} enlaces · arrastra, usa la rueda para acercar
+        {visibles === notas.length ? `${notas.length} notas` : `${visibles} de ${notas.length} notas a la vista`} · {totalEnlaces} enlaces · el filtro muestra el archivo
       </p>
 
       {nodoHover && hover && !nodoSel && (

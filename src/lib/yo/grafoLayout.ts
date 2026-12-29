@@ -62,9 +62,9 @@ export function pasoFuerzas(
       }
       // Entre grupos distintos empuja un poco más, para que los colores no se mezclen.
       const d = Math.sqrt(d2);
-      let f = ((A.grupo === B.grupo ? 3200 : 4600) * alpha) / d2;
+      let f = ((A.grupo === B.grupo ? 6500 : 8000) * alpha) / d2;
       // Choque: dos puntos nunca quedan encima, con aire para el nombre.
-      const minimo = A.r + B.r + 46;
+      const minimo = A.r + B.r + 78;
       if (d < minimo) f += (minimo - d) * 0.5;
       dx = (dx / d) * f;
       dy = (dy / d) * f;
@@ -81,7 +81,7 @@ export function pasoFuerzas(
     const dx = B.x - A.x;
     const dy = B.y - A.y;
     const d = Math.hypot(dx, dy) || 1;
-    const f = (d - 100) * 0.025 * alpha;
+    const f = (d - 135) * 0.022 * alpha;
     A.vx += (dx / d) * f;
     A.vy += (dy / d) * f;
     B.vx -= (dx / d) * f;
@@ -91,8 +91,8 @@ export function pasoFuerzas(
     const n = nodos[i];
     const an = anclas.get(n.grupo);
     if (an) {
-      n.vx += (an.x - n.x) * 0.018 * alpha;
-      n.vy += (an.y - n.y) * 0.018 * alpha;
+      n.vx += (an.x - n.x) * 0.017 * alpha;
+      n.vy += (an.y - n.y) * 0.017 * alpha;
     }
     n.vx -= n.x * 0.004 * alpha;
     n.vy -= n.y * 0.004 * alpha;
@@ -124,12 +124,12 @@ export function acomodar(
   // Grupos grandes primero, repartidos en círculo; con uno solo, al centro.
   const grupos = [...cuenta.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g]) => g);
   const total = [...cuenta.values()].reduce((s, n) => s + n, 0);
-  const radio = grupos.length <= 1 ? 0 : Math.min(480, 110 + grupos.length * 22 + Math.sqrt(total) * 10);
+  const radio = grupos.length <= 1 ? 0 : Math.min(700, 160 + grupos.length * 30 + Math.sqrt(total) * 14);
   const anclas = new Map<string, Ancla>();
   grupos.forEach((g, k) => {
     const ang = (k / grupos.length) * Math.PI * 2 - Math.PI / 2;
     // Las anclas siguen la forma de la pantalla: más anchas en un monitor o una tele.
-    const estira = Math.sqrt(Math.min(2, Math.max(0.6, aspecto)));
+    const estira = Math.pow(Math.min(2, Math.max(0.6, aspecto)), 0.8);
     anclas.set(g, { x: Math.cos(ang) * radio * estira, y: (Math.sin(ang) * radio) / estira });
   });
 

@@ -5,6 +5,7 @@ import { ChevronDown, Minus, Plus } from "lucide-react";
 import Link from "next/link";
 import { colorCarpeta } from "@/lib/yo/colores";
 import { hrefNota } from "@/lib/yo/vault";
+import { calcularNebulosas, dibujarEstrella, dibujarNebulosas } from "@/lib/yo/grafoDibujo";
 import { acomodar, azar, encuadre, esPrincipal, grupoDe, pasoFuerzas, radioNodo, type Ancla } from "@/lib/yo/grafoLayout";
 
 export type NotaVault = { ruta: string; titulo: string; carpeta: string; enlaces: string[] };
@@ -148,7 +149,7 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       canvas.height = alto * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       Object.assign(cam, encuadreActual());
-      estrellas = Array.from({ length: Math.round((ancho * alto) / 5000) }, () => ({
+      estrellas = Array.from({ length: Math.round((ancho * alto) / 3200) }, () => ({
         x: Math.random() * ancho,
         y: Math.random() * alto,
         r: Math.random() * 1.2 + 0.2,
@@ -240,7 +241,7 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       }
       for (const e of estrellas) {
         e.a += e.v;
-        ctx.fillStyle = `rgba(226,232,255,${0.4 + 0.4 * Math.sin(e.a)})`;
+        ctx.fillStyle = `rgba(226,232,255,${0.25 + 0.25 * Math.sin(e.a)})`;
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
         ctx.fill();
@@ -249,7 +250,13 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
       const foco = hoverI ?? selRef.current;
       const vecFoco = foco !== null ? new Set([foco, ...nodos[foco].vecinos]) : null;
 
-      // Aristas
+      // Nebulosas: una nube de color detrás de cada grupo visible.
+      const enPantalla = nodos.filter(visible).map((n) => ({ ...aPantalla(n), grupo: n.grupo, color: n.color, principal: n.principal }));
+      ctx.globalAlpha = foco !== null ? 0.6 : 1;
+      dibujarNebulosas(ctx, calcularNebulosas(enPantalla, (g) => azar(g)()));
+      ctx.globalAlpha = 1;
+
+      // Aristas: hilos tenues, como constelaciones.
       for (const [i, j] of aristas) {
         const A = nodos[i];
         const B = nodos[j];
@@ -257,8 +264,8 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
         const a = aPantalla(A);
         const b = aPantalla(B);
         const resalta = foco !== null && (i === foco || j === foco);
-        ctx.strokeStyle = resalta ? "rgba(224,231,255,0.8)" : vecFoco ? "rgba(148,163,255,0.07)" : "rgba(148,163,255,0.2)";
-        ctx.lineWidth = resalta ? 1.4 : 1;
+        ctx.strokeStyle = resalta ? "rgba(224,231,255,0.7)" : vecFoco ? "rgba(170,180,255,0.04)" : "rgba(170,180,255,0.1)";
+        ctx.lineWidth = resalta ? 1.2 : 0.8;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -276,27 +283,13 @@ export default function GrafoVault({ notas }: { notas: NotaVault[] }) {
         const r = n.r * cam.k * (n.i === foco ? 1.25 : 1);
         // El archivo va algo más tenue que lo vivo, para que se lea qué es actual.
         ctx.globalAlpha = enFoco ? (n.principal || foco !== null ? 1 : 0.7) : 0.18;
-        // Punto suave: brillo tenue alrededor, relleno translúcido y un borde fino.
-        const halo = ctx.createRadialGradient(p.x, p.y, r * 0.6, p.x, p.y, r * 2.6);
-        halo.addColorStop(0, n.color + "30");
-        halo.addColorStop(1, n.color + "00");
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 2.6, 0, Math.PI * 2);
-        ctx.fill();
-        const cuerpo = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, 0, p.x, p.y, r);
-        cuerpo.addColorStop(0, n.color + "e6");
-        cuerpo.addColorStop(1, n.color + "66");
-        ctx.fillStyle = cuerpo;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = n.color + "cc";
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        // Estrella: núcleo claro, brillo del color de su grupo y destello en lo más vivo.
+        dibujarEstrella(ctx, p.x, p.y, r, n.color, 1, n.principal && (n.vecinos.length >= 3 || n.carpeta.includes("Duet")));
         if (n.i === selRef.current) {
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
           ctx.stroke();
         }
 
